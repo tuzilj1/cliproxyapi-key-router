@@ -10,3 +10,5 @@ CLIProxyAPI/
 cpa-login-tunnel.py
 
 .DS_Store
+
+node_modules/

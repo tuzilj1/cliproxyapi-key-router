@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -216,5 +217,40 @@ func TestRegistrationMetadataComplete(t *testing.T) {
 	meta := pluginRegistration().Metadata
 	if meta.Name == "" || meta.Version == "" || meta.Author == "" || meta.GitHubRepository == "" {
 		t.Fatalf("host rejects incomplete metadata: %+v", meta)
+	}
+}
+
+func TestExactAuthIDRules(t *testing.T) {
+	janeID := "antigravity-" + strings.Repeat("a", 64) + ".json"
+	johnID := "antigravity-" + strings.Repeat("b", 64) + ".json"
+	raw, err := json.Marshal(lifecycleRequest{ConfigYAML: []byte(fmt.Sprintf(`users:
+  - name: Jane
+    api-keys: [example-client-key]
+    primary: ["Antigravity::%s"]
+    access: ["antigravity::%s"]
+`, janeID, johnID))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := configure(raw); err != nil {
+		t.Fatal(err)
+	}
+
+	caller := scope("example-client-key")
+	jane := pluginapi.SchedulerAuthCandidate{ID: janeID, Provider: "antigravity"}
+	john := pluginapi.SchedulerAuthCandidate{ID: johnID, Provider: "antigravity", Priority: 10}
+	if got := pick(t, caller, john, jane); got.AuthID != janeID {
+		t.Fatalf("primary account must win over higher-priority fallback: %+v", got)
+	}
+	if got := pick(t, caller, john); got.AuthID != johnID {
+		t.Fatalf("assigned fallback must be used: %+v", got)
+	}
+	if got := pick(t, caller,
+		pluginapi.SchedulerAuthCandidate{ID: janeID + ".json", Provider: "antigravity"},
+		pluginapi.SchedulerAuthCandidate{ID: strings.ToUpper(janeID), Provider: "antigravity"},
+		pluginapi.SchedulerAuthCandidate{ID: janeID, Provider: "claude"},
+		pluginapi.SchedulerAuthCandidate{ID: "other.json", Provider: "antigravity", Attributes: map[string]string{"note": janeID}},
+	); !got.Reject {
+		t.Fatalf("rules must match the exact ID and provider: %+v", got)
 	}
 }

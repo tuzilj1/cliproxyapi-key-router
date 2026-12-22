@@ -1,0 +1,10 @@
+{
+  "name": "cliproxyapi-key-router-ui-tests",
+  "private": true,
+  "scripts": {
+    "test": "node --test ui.test.cjs"
+  },
+  "devDependencies": {
+    "playwright": "1.64.1"
+  }
+}

@@ -60,6 +60,9 @@ import (
 
 const pluginVersion = "0.5.0"
 
+// Override with the linker for builds distributed outside the Plugin Store.
+var buildVersion = pluginVersion
+
 // configUIPath is the resource path shown as a menu page in the management panel,
 // served at /v0/resource/plugins/key-router/config.
 const configUIPath = "/config"
@@ -85,12 +88,10 @@ type lifecycleRequest struct {
 }
 
 // userConfig binds client API keys to the accounts one person may use.
-// Account rules are case-insensitive and come in two forms:
-//   - "provider:identity" (written by the config page): the auth provider must
-//     equal provider and the auth ID (relative auth file name) must contain
-//     identity, usually the account e-mail, at a token boundary. This survives
-//     re-login, which may produce a new file name prefix.
-//   - anything else: a substring of the auth ID or the auth "note" attribute.
+// Account rules use one of three forms:
+//   - "provider::ID": a case-insensitive provider and case-sensitive full ID.
+//   - "provider:identity": case-insensitive provider and token in the auth ID.
+//   - an unscoped substring of the auth ID or note, ignoring case.
 type userConfig struct {
 	Name    string   `yaml:"name"`
 	APIKeys []string `yaml:"api-keys"`
@@ -273,8 +274,11 @@ func compile(cfg pluginConfig) (*routingTable, error) {
 func normalizeRules(raw []string) []string {
 	out := make([]string, 0, len(raw))
 	for _, rule := range raw {
-		if rule = strings.ToLower(strings.TrimSpace(rule)); rule != "" {
-			out = append(out, rule)
+		rule = strings.TrimSpace(rule)
+		if provider, identity, scoped := strings.Cut(rule, ":"); scoped && strings.HasPrefix(identity, ":") {
+			out = append(out, strings.ToLower(provider)+":"+identity)
+		} else if rule != "" {
+			out = append(out, strings.ToLower(rule))
 		}
 	}
 	return out
@@ -285,7 +289,7 @@ func pluginRegistration() registration {
 		SchemaVersion: pluginabi.SchemaVersion,
 		Metadata: pluginapi.Metadata{
 			Name:    "key-router",
-			Version: pluginVersion,
+			Version: buildVersion,
 			Author:  "jirka",
 			// Required by the host; the plugin is local, so point at the upstream project.
 			GitHubRepository: "https://github.com/router-for-me/CLIProxyAPI",
@@ -389,7 +393,16 @@ func matchesAny(rules []string, candidate pluginapi.SchedulerAuthCandidate) bool
 	provider := strings.ToLower(candidate.Provider)
 	for _, rule := range rules {
 		if ruleProvider, identity, scoped := strings.Cut(rule, ":"); scoped {
-			if ruleProvider == provider && containsToken(id, identity) {
+			if ruleProvider != provider {
+				continue
+			}
+			if exactID, exact := strings.CutPrefix(identity, ":"); exact {
+				if exactID != "" && candidate.ID == exactID {
+					return true
+				}
+				continue
+			}
+			if containsToken(id, identity) {
 				return true
 			}
 			continue

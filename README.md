@@ -27,20 +27,31 @@ CLIProxyAPI passes `caller_scope` metadata to scheduler plugins. It is a hash of
 
 ### Account rules
 
-The configuration page stores a `provider:e-mail` rule for each account, e.g. `claude:jane@example.com`:
+The configuration page uses `provider:e-mail` when the auth file name contains
+the account's e-mail at a token boundary and the rule identifies one account, e.g. `claude:jane@example.com`.
+The rule still works after re-login if the file name keeps the e-mail and only
+its prefix changes.
 
-- the account provider must match,
-- the auth file name must contain the e-mail at a token boundary (`a@x.com` does not match `ba@x.com`),
-- the rule survives logging the account out and in again (CLIProxyAPI may then create a file with a different random prefix, e.g. `claude-8f425b23-…`),
-- accounts without an e-mail are stored by their auth file name.
+For other auth files, the page saves `provider::ID`, matching the entire
+case-sensitive auth ID for that provider. Antigravity's canonical file name in
+CLIProxyAPI v8.1.35 is derived from the verified Google account subject and stays
+the same when that Google account signs in again. Existing exact-ID rules for
+logged-in accounts are kept as exact-ID rules rather than widened to e-mail
+rules; rules that match no logged-in account or Claude API key are staged for
+removal when the page loads and dropped from config when you save.
 
-A rule without a colon is a substring of the auth file name or of the account `note` (the older format). The page converts such rules to per-account rules when it loads.
+A rule without a colon is a substring of the auth file name or the account
+`note` (the older format). The page converts matching rules to per-account rules
+when it loads. It also repairs an unmatched e-mail rule if the management API
+lists exactly one account with that provider and e-mail. Review and save the
+converted rules to apply them.
 
 ### Claude API keys
 
-Claude API keys from `api-keys.claude` are accounts too, so a user can be routed to a subscription, to an API key, or to a subscription with an API key as fallback. CLIProxyAPI gives each key the auth ID `claude:apikey:<12 hex>` (a SHA-256 of the key, `base-url`, `proxy-url`, `prefix` and `headers`; identical entries get a `-1`, `-2`… suffix). The configuration page computes the same ID and lists every key as `API key sk-ant-…abcd`; its rule is the ID itself, e.g. `claude:apikey:9079a68f22fc`.
+Claude API keys from `api-keys.claude` are accounts too, so a user can be routed to a subscription, to an API key, or to a subscription with an API key as fallback. CLIProxyAPI gives each key the auth ID `claude:apikey:<12 hex>` (a SHA-256 of the key, `base-url`, `proxy-url`, `prefix` and `headers`; identical entries get a `-1`, `-2`… suffix). The configuration page computes the same ID and lists every key as `API key sk-ant-…abcd`; its rule is the ID itself when unique, e.g. `claude:apikey:9079a68f22fc`.
+If that rule would also match a suffixed ID, the page saves an exact-ID rule.
 
-Changing the key, `base-url`, `proxy-url`, `prefix` or `headers` changes the ID. The old rule then matches nothing, the page drops it on the next load, and the key has to be assigned again. The rule `claude:apikey` (written by hand) matches every Claude API key.
+Changing the key, `base-url`, `proxy-url`, `prefix` or `headers` changes the ID. The old rule then matches nothing, the page drops it when you next save, and the key has to be assigned again. The rule `claude:apikey` (written by hand) matches every Claude API key.
 
 ## Configuration page
 
@@ -82,12 +93,12 @@ A newly logged-in account has "No access" for every user until you assign it a r
                users:
                    - name: jane
                      api-keys: ["sk-…"]
-                     primary: ["claude:jane@example.com", "antigravity:jane@example.com"]
+                     primary: ["claude:jane@example.com", "antigravity::antigravity-<hash>.json"]
                      access: ["claude:john@example.com"]
                    - name: john
                      api-keys: ["sk-…"]
                      primary: ["claude:john@example.com"]
-                     access: ["antigravity:jane@example.com"]
+                     access: ["antigravity::antigravity-<hash>.json"]
    ```
 
    The keys must also be listed in `access.api-keys`. A key cannot belong to two users; such a configuration is rejected.
@@ -105,6 +116,15 @@ A newly logged-in account has "No access" for every user until you assign it a r
 - `main.go`: the C ABI plugin (scheduler and management resource), routing and rules.
 - `ui.html`: the configuration page, no dependencies.
 - `router_test.go`: tests for routing, rules and page serving (`./build.sh test`).
+- `ui.test.cjs`: browser tests for the configuration page (`npm test`).
+
+To run the browser tests with Node.js:
+
+```sh
+npm ci
+npx playwright install chromium
+npm test
+```
 
 ## License
 
